@@ -25,6 +25,8 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 .ticks{display:flex;justify-content:space-between;padding:0 7px;margin-bottom:8px}.ticks i{width:3px;height:3px;border-radius:50%;background:#777}
 .shapes{display:flex;justify-content:space-between}
 #hint{position:absolute;left:0;right:0;top:40%;text-align:center;color:#8d888a;pointer-events:none;padding:0 16px}
+#mics{display:block;margin:8px auto 0;max-width:100%;background:#201e21;color:#cfcbcd;border:1px solid rgba(255,255,255,.14);border-radius:20px;padding:6px 12px;font-size:12.5px}
+.meter{width:160px;height:6px;margin:8px auto 0;border-radius:4px;background:#2a2829;overflow:hidden}.meter i{display:block;height:100%;width:0;background:#3FAE8D}
 #msg{text-align:center;color:#C6BFBE;min-height:20px;margin-top:10px}
 a.ib[hidden],#play[hidden]{display:none}
 #play{display:block;width:100%;max-width:1100px;margin:14px auto;border-radius:14px}
@@ -64,6 +66,8 @@ a.ib[hidden],#play[hidden]{display:none}
    </div>
   </div>
  </div>
+ <div class="meter" title="Your voice level"><i id="level"></i></div>
+ <select id="mics" aria-label="Microphone"></select>
  <div id="msg"></div>
 </div></div>
 <video id="play" controls hidden></video>
@@ -73,13 +77,18 @@ const $=id=>document.getElementById(id);
 const studio=$('studio'),home=$('home'),view=$('view'),vx=view.getContext('2d'),c=$('c'),x=c.getContext('2d');
 const el={};['rec','time','me','camb','mic','mirror','draw','undo','clear','float','save','hint','panel','size','power','msg','play'].forEach(i=>el[i]=$(i));
 const modes=[...document.querySelectorAll('[data-mode]')],shapes=[...document.querySelectorAll('[data-shape]')];
+const mics=$('mics'),level=$('level');
+let ac,meter,samples,peak=0;
+// Sound has to be switched on by a click, so do it on the first one.
+function wake(){if(!ac){ac=new AudioContext();meter=ac.createAnalyser();samples=new Float32Array(meter.fftSize);hear()}if(ac.state!=='running')ac.resume()}
+function hear(){if(ac&&cam&&cam.getAudioTracks().length)ac.createMediaStreamSource(cam).connect(meter)}
 const say=t=>el.msg.textContent=t;
 const REC='<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></svg>Record',STOP='<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>Stop';
 el.rec.innerHTML=REC;
-let cam,cv,screen,sv,audio,out,rec,pip,busy=false,began=0,url;
+let cam,cv,screen,sv,out,rec,pip,busy=false,began=0,url;
 let mode='window',shape='squircle',step=2,pos={x:40,y:640},meOnly=false,camOn=true,micOn=true,mirror=true,drawOn=false,panelOpen=true,lines=[],line=null,drag=null;
 const asVideo=async s=>{const v=document.createElement('video');v.srcObject=s;v.muted=true;await v.play();return v};
-const listen=s=>{if(s.getAudioTracks().length)audio.createMediaStreamSource(s).connect(out)};
+const listen=s=>{if(out&&s.getAudioTracks().length)ac.createMediaStreamSource(s).connect(out)};
 const stopTracks=s=>s&&s.getTracks().forEach(t=>t.stop());
 function box(){const s=[200,290,400,520,660][step];const w=shape==='wide'?s*1.5:s,h=shape==='tall'?s*1.35:s;
  pos.x=Math.max(0,Math.min(1920-w,pos.x));pos.y=Math.max(0,Math.min(1080-h,pos.y));return{w,h,r:s*{squircle:.3,circle:.5,wide:.14,tall:.14}[shape]}}
@@ -105,6 +114,7 @@ function paint(){
   let left=(pos.x+b.w)*k+10;if(left+pw>view.clientWidth)left=Math.max(0,pos.x*k-pw-10);
   el.panel.style.left=left+'px';el.panel.style.top=Math.max(0,Math.min(view.clientHeight-ph,(pos.y+b.h/2)*k-ph/2))+'px';
  }
+ if(meter){meter.getFloatTimeDomainData(samples);const v=micOn?samples.reduce((m,n)=>Math.max(m,Math.abs(n)),0):0;peak=Math.max(peak,v);level.style.width=Math.min(100,v*250)+'%'}
  const t=began?Math.floor((Date.now()-began)/1000):0;
  el.time.textContent=String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
 }
@@ -113,35 +123,50 @@ new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),33)'],{
 async function startCam(){
  if(cam)return;
  cam=await navigator.mediaDevices.getUserMedia({video:{width:1280,height:720},audio:true});
- cam.getAudioTracks().forEach(t=>t.enabled=micOn);cv=await asVideo(cam);
+ cam.getAudioTracks().forEach(t=>t.enabled=micOn);cv=await asVideo(cam);hear();listMics();
 }
+async function listMics(){
+ const now=cam.getAudioTracks()[0];
+ const all=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput');
+ mics.replaceChildren(...all.map(d=>new Option(d.label||'Microphone',d.deviceId,false,d.label===now.label)));
+}
+mics.onchange=async()=>{
+ if(rec&&rec.state==='recording'){say('Stop recording before changing microphone.');return listMics()}
+ try{const next=await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:mics.value}}});
+  cam.getAudioTracks().forEach(t=>{t.stop();cam.removeTrack(t)});next.getAudioTracks().forEach(t=>{t.enabled=micOn;cam.addTrack(t)});
+  if(ac){meter.disconnect();meter=ac.createAnalyser();hear()}
+ }catch(e){say('Could not use that microphone ('+e.name+')')}
+};
 startCam().catch(e=>say('Allow camera and microphone to begin ('+e.name+')'));
 async function share(){
  const next=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:mode},audio:true,monitorTypeSurfaces:'include'});
  let v;try{v=await asVideo(next)}catch(e){stopTracks(next);throw e}
  stopTracks(screen);screen=next;sv=v;lines=[];meOnly=false;el.me.classList.remove('on');
- if(audio)listen(screen);
+ listen(screen);
  const whole=screen.getVideoTracks()[0].getSettings().displaySurface==='monitor';
  say(whole?'Sharing your whole screen: a floating window would be recorded too.':'Only you see these controls.');
  screen.getVideoTracks()[0].onended=()=>say('Sharing ended. Pick a screen, window or tab, or press Stop.');
 }
 function finish(){
  began=0;studio.classList.remove('live');el.rec.innerHTML=REC;stopTracks(screen);screen=sv=null;
- audio&&audio.close();audio=out=null;pip&&pip.close();
+ out=null;pip&&pip.close();
 }
 el.rec.onclick=async()=>{
  if(rec&&rec.state!=='inactive'){rec.stop();return}
- if(busy)return;busy=true;
+ if(busy)return;busy=true;wake();
  try{
   if(!meOnly&&!screen)await share();
   await startCam();
-  audio=new AudioContext();out=audio.createMediaStreamDestination();listen(cam);if(screen)listen(screen);
-  paint();const mixed=c.captureStream(30);out.stream.getAudioTracks().forEach(t=>mixed.addTrack(t));
+  paint();const mixed=c.captureStream(30);
+  // Only use the mixer when the shared tab has sound of its own; otherwise record the mic directly.
+  if(screen&&screen.getAudioTracks().length){out=ac.createMediaStreamDestination();listen(cam);listen(screen);out.stream.getAudioTracks().forEach(t=>mixed.addTrack(t))}
+  else cam.getAudioTracks().forEach(t=>mixed.addTrack(t.clone()));
+  peak=0;
   const type=['video/mp4;codecs=avc1,mp4a.40.2','video/webm;codecs=vp9,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
   const chunks=[];rec=new MediaRecorder(mixed,{mimeType:type,videoBitsPerSecond:5000000});
   rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
   rec.onstop=()=>{const blob=new Blob(chunks,{type:rec.mimeType});if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob);
-   el.play.src=url;el.play.hidden=false;el.save.href=url;el.save.download='mode-reply.'+(rec.mimeType.includes('mp4')?'mp4':'webm');el.save.hidden=false;say('Saved. Watch it below or download it.');finish()};
+   el.play.src=url;el.play.hidden=false;el.save.href=url;el.save.download='mode-reply.'+(rec.mimeType.includes('mp4')?'mp4':'webm');el.save.hidden=false;mixed.getAudioTracks().forEach(t=>t.stop());say(ac.state==='running'&&peak<.01?'Saved, but your microphone picked up nothing. Choose another one above.':'Saved. Watch it below or download it.');finish()};
   rec.start(1000);began=Date.now();studio.classList.add('live');el.rec.innerHTML=STOP;panelOpen=false;
  }catch(e){say('Could not start ('+e.name+')');finish()}
  finally{busy=false}
@@ -164,6 +189,7 @@ view.onpointerdown=e=>{const q=at(e),b=box();view.setPointerCapture(e.pointerId)
  else if(drawOn){line=[q];lines.push(line)}};
 view.onpointermove=e=>{const q=at(e);if(drag){if(Math.hypot(q.x-drag.from.x,q.y-drag.from.y)>8)drag.moved=true;pos={x:q.x-drag.x,y:q.y-drag.y}}else if(line)line.push(q)};
 view.onpointerup=view.onpointercancel=()=>{if(drag&&!drag.moved)panelOpen=!panelOpen;drag=line=null};
+['pointerdown','keydown'].forEach(n=>studio.addEventListener(n,wake,true));
 el.float.onclick=async()=>{
  if(!window.documentPictureInPicture)return say('Floating needs desktop Chrome.');
  if(pip){pip.close();return}
