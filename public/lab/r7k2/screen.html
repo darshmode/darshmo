@@ -8,12 +8,19 @@ body{max-width:720px;margin:0 auto;padding:24px;font-family:-apple-system,system
 canvas{touch-action:none;cursor:crosshair}canvas,video{width:100%;border-radius:12px;background:#000;margin:10px 0}button{padding:13px 18px;border:0;border-radius:12px;background:#0B6B57;color:#fff;font-weight:600}
 #log{font:11px ui-monospace,monospace;color:#9FDCBD;white-space:pre-wrap}
 button{margin:4px 4px 0 0}button.alt{background:#2a2627}button.on{background:#3FAE8D}
+.studio{display:flex;gap:10px;align-items:flex-start;background:#0B0809}
+.bar{display:flex;flex-direction:column;width:112px;flex:none}.bar button{margin:0 0 6px;padding:9px 6px;font-size:12px}
+#time{font:600 22px ui-monospace,monospace;text-align:center;margin-bottom:8px}#time.live::before{content:"\25CF ";color:#E8795E}
+.studio canvas{flex:1;min-width:0;margin:0}#c{display:none}
 </style></head><body>
 <h1>MODE Screen and Camera Test</h1>
-<p>Use desktop Chrome. Click Start and share the <b>window or tab</b> you want to talk over. Drag your camera box to move it. To annotate, turn Draw on and drag on the preview below.</p>
-<button id="btn">Start recording</button><button id="swap" class="alt">Change what's shared</button><br>
-<button class="alt size" data-s="160">Small</button><button class="alt size on" data-s="240">Medium</button><button class="alt size" data-s="340">Large</button><button id="full" class="alt">Me full screen</button><br>
-<button id="draw" class="alt">Draw: off</button><button id="undo" class="alt">Undo</button><button id="clear" class="alt">Clear drawings</button>
+<p>Use desktop Chrome. 1. Click Start and share a <b>tab or window</b> (not your entire screen, or your controls get recorded). 2. Click <b>Float my controls</b> for the little window that stays on top. Drag your camera box or draw on the preview there.</p>
+<button id="btn">Start recording</button><button id="float" class="alt">Float my controls</button><button id="swap" class="alt">Change what's shared</button>
+<div id="home"><div class="studio" id="studio">
+<div class="bar"><div id="time">00:00</div><button id="stop" class="alt">Stop</button>
+<button class="alt size" data-s="160">Small</button><button class="alt size on" data-s="240">Medium</button><button class="alt size" data-s="340">Large</button><button id="full" class="alt">Full screen me</button>
+<button id="draw" class="alt">Draw: off</button><button id="undo" class="alt">Undo</button><button id="clear" class="alt">Clear</button><button id="mirror" class="alt on">Mirror: on</button></div>
+<canvas id="view" width="1280" height="720"></canvas></div></div>
 <canvas id="c" width="1280" height="720"></canvas>
 <video id="play" controls hidden></video>
 <div id="log"></div>
@@ -21,18 +28,24 @@ button{margin:4px 4px 0 0}button.alt{background:#2a2627}button.on{background:#3F
 const $=id=>document.getElementById(id),c=$('c'),x=c.getContext('2d');
 const addLog=m=>$('log').textContent+='['+new Date().toLocaleTimeString()+'] '+m+'\n';
 let rec,ticker,audio,out,screen,cam,sv,cv,busy=false;
+let mirror=true,began=0,pip=null;
 let size=240,pos={x:1020,y:460},full=false,drawOn=false,lines=[],drag=null,line=null;
 // A worker timer keeps drawing while this tab is in the background (requestAnimationFrame would pause).
 const makeTicker=fn=>{const w=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),33)'],{type:'text/javascript'})));w.onmessage=fn;return w};
 const asVideo=async s=>{const v=document.createElement('video');v.srcObject=s;v.muted=true;await v.play();return v};
 const listen=s=>{if(s.getAudioTracks().length)audio.createMediaStreamSource(s).connect(out)};
 const stopTracks=s=>s&&s.getTracks().forEach(t=>t.stop());
+const full_=$('full'),draw_=$('draw'),mirror_=$('mirror');
+const view=$('view'),vx=view.getContext('2d'),time=$('time'),studio=$('studio'),sizes=[...document.querySelectorAll('.size')];
 const clamp=()=>{pos.x=Math.max(0,Math.min(c.width-size,pos.x));pos.y=Math.max(0,Math.min(c.height-size,pos.y))};
+function face(sx,sy,sw,sh,dx,dy,dw,dh){
+ x.save();if(mirror){x.translate(2*dx+dw,0);x.scale(-1,1)}x.drawImage(cv,sx,sy,sw,sh,dx,dy,dw,dh);x.restore();
+}
 function paint(){
  x.fillStyle='#000';x.fillRect(0,0,c.width,c.height);
  if(full&&cv.videoWidth){
   const k=Math.max(c.width/cv.videoWidth,c.height/cv.videoHeight),w=cv.videoWidth*k,h=cv.videoHeight*k;
-  x.drawImage(cv,(c.width-w)/2,(c.height-h)/2,w,h);
+  face(0,0,cv.videoWidth,cv.videoHeight,(c.width-w)/2,(c.height-h)/2,w,h);
  }else{
   if(sv.videoWidth){const k=Math.min(c.width/sv.videoWidth,c.height/sv.videoHeight),w=sv.videoWidth*k,h=sv.videoHeight*k;x.drawImage(sv,(c.width-w)/2,(c.height-h)/2,w,h)}
  }
@@ -41,8 +54,11 @@ function paint(){
  if(!full&&cv.videoWidth){
   const side=Math.min(cv.videoWidth,cv.videoHeight);
   x.save();x.beginPath();x.roundRect(pos.x,pos.y,size,size,size*0.22);x.clip();
-  x.drawImage(cv,(cv.videoWidth-side)/2,(cv.videoHeight-side)/2,side,side,pos.x,pos.y,size,size);x.restore();
+  face((cv.videoWidth-side)/2,(cv.videoHeight-side)/2,side,side,pos.x,pos.y,size,size);x.restore();
  }
+ vx.drawImage(c,0,0);
+ const t=began?Math.floor((Date.now()-began)/1000):0;
+ time.textContent=String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
 }
 async function share(){
  const next=await navigator.mediaDevices.getDisplayMedia({video:true,audio:true});
@@ -51,7 +67,7 @@ async function share(){
  if(audio)listen(screen);
  screen.getVideoTracks()[0].onended=()=>addLog('sharing ended. Press "Change what\'s shared" or Stop.');
 }
-function cleanup(){ticker&&ticker.terminate();stopTracks(screen);stopTracks(cam);screen=cam=null;audio&&audio.close();audio=null;$('btn').textContent='Start recording'}
+function cleanup(){began=0;time.classList.remove('live');pip&&pip.close();ticker&&ticker.terminate();stopTracks(screen);stopTracks(cam);screen=cam=null;audio&&audio.close();audio=null;$('btn').textContent='Start recording'}
 $('btn').onclick=async()=>{
  if(rec&&rec.state!=='inactive'){rec.stop();return}
  if(busy)return;busy=true;
@@ -65,20 +81,33 @@ $('btn').onclick=async()=>{
   const chunks=[];rec=new MediaRecorder(mixed);
   rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
   rec.onstop=()=>{const b=new Blob(chunks,{type:rec.mimeType});addLog('stopped. '+Math.round(b.size/1024)+'KB');$('play').src=URL.createObjectURL(b);$('play').hidden=false;cleanup()};
-  rec.start(1000);$('btn').textContent='Stop recording';addLog('recording started');
+  rec.start(1000);began=Date.now();time.classList.add('live');$('btn').textContent='Stop recording';addLog('recording started');
  }catch(e){addLog('ERROR: '+e.name+', '+e.message);cleanup()}
  finally{busy=false}
 };
 $('swap').onclick=async()=>{if(!rec||rec.state!=='recording')return addLog('start recording first');try{await share();addLog('now sharing something else')}catch(e){addLog('not changed: '+e.name)}};
-document.querySelectorAll('.size').forEach(b=>b.onclick=()=>{document.querySelectorAll('.size').forEach(o=>o.classList.toggle('on',o===b));size=+b.dataset.s;full=false;$('full').classList.remove('on');clamp()});
-$('full').onclick=()=>{full=!full;lines=[];$('full').classList.toggle('on',full)};
-$('draw').onclick=()=>{drawOn=!drawOn;$('draw').textContent='Draw: '+(drawOn?'on':'off');$('draw').classList.toggle('on',drawOn)};
+sizes.forEach(b=>b.onclick=()=>{sizes.forEach(o=>o.classList.toggle('on',o===b));size=+b.dataset.s;full=false;full_.classList.remove('on');clamp()});
+full_.onclick=()=>{full=!full;lines=[];full_.classList.toggle('on',full)};
+draw_.onclick=()=>{drawOn=!drawOn;draw_.textContent='Draw: '+(drawOn?'on':'off');draw_.classList.toggle('on',drawOn)};
 $('undo').onclick=()=>lines.pop();
 $('clear').onclick=()=>lines=[];
-const at=e=>{const r=c.getBoundingClientRect();return{x:(e.clientX-r.left)*c.width/r.width,y:(e.clientY-r.top)*c.height/r.height}};
-c.onpointerdown=e=>{const q=at(e);c.setPointerCapture(e.pointerId);
+const at=e=>{const r=view.getBoundingClientRect();return{x:(e.clientX-r.left)*c.width/r.width,y:(e.clientY-r.top)*c.height/r.height}};
+view.onpointerdown=e=>{const q=at(e);view.setPointerCapture(e.pointerId);
  if(!full&&q.x>=pos.x&&q.x<=pos.x+size&&q.y>=pos.y&&q.y<=pos.y+size)drag={x:q.x-pos.x,y:q.y-pos.y};
  else if(drawOn){line=[q];lines.push(line)}};
-c.onpointermove=e=>{const q=at(e);if(drag){pos={x:q.x-drag.x,y:q.y-drag.y};clamp()}else if(line)line.push(q)};
-c.onpointerup=c.onpointercancel=()=>{drag=line=null};
+view.onpointermove=e=>{const q=at(e);if(drag){pos={x:q.x-drag.x,y:q.y-drag.y};clamp()}else if(line)line.push(q)};
+view.onpointerup=view.onpointercancel=()=>{drag=line=null};
+mirror_.onclick=()=>{mirror=!mirror;mirror_.textContent='Mirror: '+(mirror?'on':'off');mirror_.classList.toggle('on',mirror)};
+$('stop').onclick=()=>{if(rec&&rec.state!=='inactive')rec.stop()};
+$('float').onclick=async()=>{
+ if(!window.documentPictureInPicture)return addLog('floating controls need desktop Chrome');
+ if(pip)return;
+ try{
+  pip=await documentPictureInPicture.requestWindow({width:620,height:420});
+  pip.document.head.append(document.querySelector('style').cloneNode(true));
+  pip.document.body.style.padding='10px';pip.document.body.append(studio);
+  pip.addEventListener('pagehide',()=>{$_home.append(studio);pip=null});
+ }catch(e){addLog('could not float: '+e.name+', '+e.message)}
+};
+const $_home=$('home');
 </script></body></html>
