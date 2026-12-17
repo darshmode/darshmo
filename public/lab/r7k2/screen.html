@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>MODE Screen and Camera Test</title>
+<style>
+body{max-width:720px;margin:0 auto;padding:24px;font-family:-apple-system,system-ui,sans-serif;background:#0B0809;color:#F7F5F4;font-size:14px;line-height:1.5}
+canvas,video{width:100%;border-radius:12px;background:#000;margin:10px 0}button{padding:13px 18px;border:0;border-radius:12px;background:#0B6B57;color:#fff;font-weight:600}
+#log{font:11px ui-monospace,monospace;color:#9FDCBD;white-space:pre-wrap}
+</style></head><body>
+<h1>MODE Screen and Camera Test</h1>
+<p>Use desktop Chrome. Click Start and share your <b>entire screen</b>, then allow camera and microphone. Switch to another window for 20 seconds, as if reviewing a client's form. Come back, click Stop and check screen, camera bubble and voice run the whole way.</p>
+<button id="btn">Start recording</button>
+<canvas id="c" width="1280" height="720"></canvas>
+<video id="play" controls hidden></video>
+<div id="log"></div>
+<script>
+const $=id=>document.getElementById(id),c=$('c'),x=c.getContext('2d');
+const addLog=m=>$('log').textContent+='['+new Date().toLocaleTimeString()+'] '+m+'\n';
+let rec,streams=[],ticker,audio;
+// A worker timer keeps drawing while this tab is in the background (requestAnimationFrame would pause).
+const makeTicker=fn=>{const w=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),33)'],{type:'text/javascript'})));w.onmessage=fn;return w};
+const asVideo=async s=>{const v=document.createElement('video');v.srcObject=s;v.muted=true;await v.play();return v};
+function cleanup(){ticker&&ticker.terminate();streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));streams=[];audio&&audio.close();audio=null;$('btn').textContent='Start recording'}
+$('btn').onclick=async()=>{
+ if(rec&&rec.state!=='inactive'){rec.stop();return}
+ try{
+  const screen=await navigator.mediaDevices.getDisplayMedia({video:true,audio:true});streams.push(screen);
+  const cam=await navigator.mediaDevices.getUserMedia({video:true,audio:true});streams.push(cam);
+  const sv=await asVideo(screen),cv=await asVideo(cam);
+  ticker=makeTicker(()=>{
+   x.fillStyle='#000';x.fillRect(0,0,c.width,c.height);
+   const k=Math.min(c.width/sv.videoWidth,c.height/sv.videoHeight),w=sv.videoWidth*k,h=sv.videoHeight*k;
+   x.drawImage(sv,(c.width-w)/2,(c.height-h)/2,w,h);
+   const d=200,px=c.width-d-20,py=c.height-d-20,side=Math.min(cv.videoWidth,cv.videoHeight);
+   x.save();x.beginPath();x.arc(px+d/2,py+d/2,d/2,0,7);x.clip();
+   x.drawImage(cv,(cv.videoWidth-side)/2,(cv.videoHeight-side)/2,side,side,px,py,d,d);x.restore();
+  });
+  // Mix microphone and shared audio into one track; the recorder only keeps one.
+  audio=new AudioContext();const out=audio.createMediaStreamDestination();
+  streams.forEach(s=>{if(s.getAudioTracks().length)audio.createMediaStreamSource(s).connect(out)});
+  const mixed=c.captureStream(30);out.stream.getAudioTracks().forEach(t=>mixed.addTrack(t));
+  const chunks=[];rec=new MediaRecorder(mixed);
+  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+  rec.onstop=()=>{const b=new Blob(chunks,{type:rec.mimeType});addLog('stopped. '+Math.round(b.size/1024)+'KB');$('play').src=URL.createObjectURL(b);$('play').hidden=false;cleanup()};
+  screen.getVideoTracks()[0].onended=()=>{if(rec.state!=='inactive')rec.stop()};
+  rec.start(1000);$('btn').textContent='Stop recording';addLog('recording started');
+ }catch(e){addLog('ERROR: '+e.name+', '+e.message);cleanup()}
+};
+</script></body></html>

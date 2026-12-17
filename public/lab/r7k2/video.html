@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>MODE Video Test</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0B0809">
+<style>
+*{box-sizing:border-box}body{margin:0;padding:20px 20px 60px;font-family:-apple-system,system-ui,sans-serif;background:#0B0809;color:#F7F5F4;font-size:14px;line-height:1.5}
+video{width:100%;border-radius:12px;background:#000;margin:10px 0}button{width:100%;padding:14px;border:0;border-radius:12px;background:#0B6B57;color:#fff;font-size:15px;font-weight:600}
+a{color:#9FDCBD}#log{font:11px ui-monospace,monospace;color:#9FDCBD;white-space:pre-wrap}
+</style></head><body>
+<h1>MODE Video Test</h1>
+<ol>
+<li>Share icon, then "Add to Home Screen". Open it from that icon.</li>
+<li>Tap Start and say something so there is sound to check.</li>
+<li>Do three recordings: stay on the page, switch apps for 10 seconds, lock the screen for 10 seconds.</li>
+<li>Play each one back. Check picture and sound last the full length.</li>
+</ol>
+<video id="preview" autoplay muted playsinline></video>
+<button id="btn">Start recording</button>
+<h2>Saved recordings</h2><div id="list">None yet.</div>
+<h2>Event log</h2><div id="log"></div>
+<script>
+const $=id=>document.getElementById(id);
+const addLog=m=>$('log').textContent+='['+new Date().toLocaleTimeString()+'] '+m+'\n';
+addLog('loaded. home screen mode: '+(navigator.standalone===true||matchMedia('(display-mode: standalone)').matches));
+document.addEventListener('visibilitychange',()=>addLog('visibility: '+document.visibilityState));
+const openDB=()=>new Promise((res,rej)=>{const r=indexedDB.open('mode_video_spike',1);r.onupgradeneeded=()=>r.result.createObjectStore('clips',{keyPath:'id',autoIncrement:true});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+async function saveClip(c){const db=await openDB();return new Promise((res,rej)=>{const t=db.transaction('clips','readwrite');t.objectStore('clips').add(c);t.oncomplete=res;t.onerror=()=>rej(t.error)})}
+async function refresh(){const db=await openDB();const r=db.transaction('clips').objectStore('clips').getAll();r.onsuccess=()=>{if(!r.result.length)return;$('list').innerHTML='';r.result.sort((a,b)=>b.savedAt-a.savedAt).forEach(c=>{const d=document.createElement('div');const url=URL.createObjectURL(c.blob);d.innerHTML='<p>'+new Date(c.savedAt).toLocaleTimeString()+', '+Math.round(c.durationMs/1000)+'s, '+Math.round(c.blob.size/1024)+'KB</p><video controls playsinline src="'+url+'"></video>';$('list').appendChild(d)})}}
+refresh().catch(e=>addLog('storage error: '+e));
+let rec,stream,start,chunks;
+$('btn').onclick=async()=>{
+ if(rec&&rec.state!=='inactive'){rec.stop();return}
+ try{
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:true});
+  $('preview').srcObject=stream;chunks=[];
+  rec=new MediaRecorder(stream,{mimeType:MediaRecorder.isTypeSupported('video/mp4')?'video/mp4':'video/webm'});
+  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+  rec.onstop=async()=>{$('btn').textContent='Start recording';stream.getTracks().forEach(t=>t.stop());
+   const blob=new Blob(chunks,{type:rec.mimeType}),durationMs=Date.now()-start;
+   addLog('stopped. '+Math.round(blob.size/1024)+'KB, '+Math.round(durationMs/1000)+'s on the clock');
+   try{await saveClip({blob,durationMs,savedAt:Date.now()});await refresh()}catch(e){addLog('save error: '+e)}};
+  rec.start(1000);start=Date.now();$('btn').textContent='Stop recording';addLog('recording started');
+ }catch(e){addLog('ERROR: '+e.name+', '+e.message)}
+};
+</script></body></html>
