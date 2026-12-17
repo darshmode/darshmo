@@ -16,7 +16,7 @@ a{color:#9FDCBD}#log{font:11px ui-monospace,monospace;color:#9FDCBD;white-space:
 <li>Share icon, then "Add to Home Screen". Open it from that icon.</li>
 <li>Tap Start and say something so there is sound to check.</li>
 <li>Do three recordings: stay on the page, switch apps for 10 seconds, lock the screen for 10 seconds.</li>
-<li>Play each one back. Check picture and sound last the full length.</li>
+<li>Leaving the app should save one part, and coming back should start the next. Play every part back.</li>
 </ol>
 <video id="preview" autoplay muted playsinline></video>
 <button id="btn">Start recording</button>
@@ -31,19 +31,31 @@ const openDB=()=>new Promise((res,rej)=>{const r=indexedDB.open('mode_video_spik
 async function saveClip(c){const db=await openDB();return new Promise((res,rej)=>{const t=db.transaction('clips','readwrite');t.objectStore('clips').add(c);t.oncomplete=res;t.onerror=()=>rej(t.error)})}
 async function refresh(){const db=await openDB();const r=db.transaction('clips').objectStore('clips').getAll();r.onsuccess=()=>{if(!r.result.length)return;$('list').innerHTML='';r.result.sort((a,b)=>b.savedAt-a.savedAt).forEach(c=>{const d=document.createElement('div');const url=URL.createObjectURL(c.blob);d.innerHTML='<p>'+new Date(c.savedAt).toLocaleTimeString()+', '+Math.round(c.durationMs/1000)+'s, '+Math.round(c.blob.size/1024)+'KB</p><video controls playsinline src="'+url+'"></video>';$('list').appendChild(d)})}}
 refresh().catch(e=>addLog('storage error: '+e));
-let rec,stream,start,chunks;
-$('btn').onclick=async()=>{
- if(rec&&rec.state!=='inactive'){rec.stop();return}
+let rec,resume=false,busy=false;
+async function begin(){
+ if(busy)return;busy=true;
  try{
-  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:true});
-  $('preview').srcObject=stream;chunks=[];
-  rec=new MediaRecorder(stream,{mimeType:MediaRecorder.isTypeSupported('video/mp4')?'video/mp4':'video/webm'});
-  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
-  rec.onstop=async()=>{$('btn').textContent='Start recording';stream.getTracks().forEach(t=>t.stop());
-   const blob=new Blob(chunks,{type:rec.mimeType}),durationMs=Date.now()-start;
-   addLog('stopped. '+Math.round(blob.size/1024)+'KB, '+Math.round(durationMs/1000)+'s on the clock');
+  const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:true});
+  $('preview').srcObject=stream;$('preview').play().catch(()=>{});
+  const chunks=[],start=Date.now();let end;
+  const r=new MediaRecorder(stream,{mimeType:MediaRecorder.isTypeSupported('video/mp4')?'video/mp4':'video/webm'});
+  r.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+  r.stopAt=()=>{end=Date.now();r.stop()};
+  r.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());
+   const blob=new Blob(chunks,{type:r.mimeType}),durationMs=(end||Date.now())-start;
+   addLog('part saved. '+Math.round(blob.size/1024)+'KB, '+Math.round(durationMs/1000)+'s');
    try{await saveClip({blob,durationMs,savedAt:Date.now()});await refresh()}catch(e){addLog('save error: '+e)}};
-  rec.start(1000);start=Date.now();$('btn').textContent='Stop recording';addLog('recording started');
- }catch(e){addLog('ERROR: '+e.name+', '+e.message)}
+  r.start(1000);rec=r;$('btn').textContent='Stop recording';addLog('recording started');
+  if(document.hidden){resume=true;r.stopAt()}
+ }catch(e){addLog('ERROR: '+e.name+', '+e.message);$('btn').textContent='Start recording'}
+ finally{busy=false}
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){if(rec&&rec.state==='recording'){resume=true;addLog('left the app, saving this part');rec.stopAt()}}
+ else if(resume){resume=false;addLog('back, carrying on as a new part');begin()}
+});
+$('btn').onclick=()=>{
+ if(rec&&rec.state==='recording'){resume=false;rec.stopAt();$('btn').textContent='Start recording';return}
+ begin();
 };
 </script></body></html>
