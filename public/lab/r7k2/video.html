@@ -10,6 +10,7 @@
 *{box-sizing:border-box}body{margin:0;padding:20px 20px 60px;font-family:-apple-system,system-ui,sans-serif;background:#0B0809;color:#F7F5F4;font-size:14px;line-height:1.5}
 video{width:100%;border-radius:12px;background:#000;margin:10px 0}button{width:100%;padding:14px;border:0;border-radius:12px;background:#0B6B57;color:#fff;font-size:15px;font-weight:600}
 a{color:#9FDCBD}#log{font:11px ui-monospace,monospace;color:#9FDCBD;white-space:pre-wrap}
+#preview{transform:scaleX(-1)}
 </style></head><body>
 <h1>MODE Video Test</h1>
 <ol>
@@ -29,7 +30,7 @@ addLog('loaded. home screen mode: '+(navigator.standalone===true||matchMedia('(d
 document.addEventListener('visibilitychange',()=>addLog('visibility: '+document.visibilityState));
 const openDB=()=>new Promise((res,rej)=>{const r=indexedDB.open('mode_video_spike',1);r.onupgradeneeded=()=>r.result.createObjectStore('clips',{keyPath:'id',autoIncrement:true});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 async function saveClip(c){const db=await openDB();return new Promise((res,rej)=>{const t=db.transaction('clips','readwrite');t.objectStore('clips').add(c);t.oncomplete=res;t.onerror=()=>rej(t.error)})}
-async function refresh(){const db=await openDB();const r=db.transaction('clips').objectStore('clips').getAll();r.onsuccess=()=>{if(!r.result.length)return;$('list').innerHTML='';r.result.sort((a,b)=>b.savedAt-a.savedAt).forEach(c=>{const d=document.createElement('div');const url=URL.createObjectURL(c.blob);d.innerHTML='<p>'+new Date(c.savedAt).toLocaleTimeString()+', '+Math.round(c.durationMs/1000)+'s, '+Math.round(c.blob.size/1024)+'KB</p><video controls playsinline src="'+url+'"></video>';$('list').appendChild(d)})}}
+async function refresh(){const db=await openDB();const r=db.transaction('clips').objectStore('clips').getAll();r.onsuccess=()=>{if(!r.result.length)return;$('list').innerHTML='';r.result.sort((a,b)=>a.savedAt-b.savedAt).forEach((c,i)=>{const d=document.createElement('div');const url=URL.createObjectURL(c.blob);d.innerHTML='<p>Part '+(i+1)+', '+new Date(c.savedAt).toLocaleTimeString()+', '+Math.round(c.durationMs/1000)+'s, '+Math.round(c.blob.size/1024)+'KB</p><video controls playsinline src="'+url+'"></video>';$('list').appendChild(d)})}}
 refresh().catch(e=>addLog('storage error: '+e));
 let rec,resume=false,busy=false;
 async function begin(){

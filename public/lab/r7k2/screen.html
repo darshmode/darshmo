@@ -5,46 +5,80 @@
 <title>MODE Screen and Camera Test</title>
 <style>
 body{max-width:720px;margin:0 auto;padding:24px;font-family:-apple-system,system-ui,sans-serif;background:#0B0809;color:#F7F5F4;font-size:14px;line-height:1.5}
-canvas,video{width:100%;border-radius:12px;background:#000;margin:10px 0}button{padding:13px 18px;border:0;border-radius:12px;background:#0B6B57;color:#fff;font-weight:600}
+canvas{touch-action:none;cursor:crosshair}canvas,video{width:100%;border-radius:12px;background:#000;margin:10px 0}button{padding:13px 18px;border:0;border-radius:12px;background:#0B6B57;color:#fff;font-weight:600}
 #log{font:11px ui-monospace,monospace;color:#9FDCBD;white-space:pre-wrap}
+button{margin:4px 4px 0 0}button.alt{background:#2a2627}button.on{background:#3FAE8D}
 </style></head><body>
 <h1>MODE Screen and Camera Test</h1>
-<p>Use desktop Chrome. Click Start and share your <b>entire screen</b>, then allow camera and microphone. Switch to another window for 20 seconds, as if reviewing a client's form. Come back, click Stop and check screen, camera bubble and voice run the whole way.</p>
-<button id="btn">Start recording</button>
+<p>Use desktop Chrome. Click Start and share the <b>window or tab</b> you want to talk over. Drag your camera box to move it. To annotate, turn Draw on and drag on the preview below.</p>
+<button id="btn">Start recording</button><button id="swap" class="alt">Change what's shared</button><br>
+<button class="alt size" data-s="160">Small</button><button class="alt size on" data-s="240">Medium</button><button class="alt size" data-s="340">Large</button><button id="full" class="alt">Me full screen</button><br>
+<button id="draw" class="alt">Draw: off</button><button id="undo" class="alt">Undo</button><button id="clear" class="alt">Clear drawings</button>
 <canvas id="c" width="1280" height="720"></canvas>
 <video id="play" controls hidden></video>
 <div id="log"></div>
 <script>
 const $=id=>document.getElementById(id),c=$('c'),x=c.getContext('2d');
 const addLog=m=>$('log').textContent+='['+new Date().toLocaleTimeString()+'] '+m+'\n';
-let rec,streams=[],ticker,audio;
+let rec,ticker,audio,out,screen,cam,sv,cv,busy=false;
+let size=240,pos={x:1020,y:460},full=false,drawOn=false,lines=[],drag=null,line=null;
 // A worker timer keeps drawing while this tab is in the background (requestAnimationFrame would pause).
 const makeTicker=fn=>{const w=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),33)'],{type:'text/javascript'})));w.onmessage=fn;return w};
 const asVideo=async s=>{const v=document.createElement('video');v.srcObject=s;v.muted=true;await v.play();return v};
-function cleanup(){ticker&&ticker.terminate();streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));streams=[];audio&&audio.close();audio=null;$('btn').textContent='Start recording'}
+const listen=s=>{if(s.getAudioTracks().length)audio.createMediaStreamSource(s).connect(out)};
+const stopTracks=s=>s&&s.getTracks().forEach(t=>t.stop());
+const clamp=()=>{pos.x=Math.max(0,Math.min(c.width-size,pos.x));pos.y=Math.max(0,Math.min(c.height-size,pos.y))};
+function paint(){
+ x.fillStyle='#000';x.fillRect(0,0,c.width,c.height);
+ if(full&&cv.videoWidth){
+  const k=Math.max(c.width/cv.videoWidth,c.height/cv.videoHeight),w=cv.videoWidth*k,h=cv.videoHeight*k;
+  x.drawImage(cv,(c.width-w)/2,(c.height-h)/2,w,h);
+ }else{
+  if(sv.videoWidth){const k=Math.min(c.width/sv.videoWidth,c.height/sv.videoHeight),w=sv.videoWidth*k,h=sv.videoHeight*k;x.drawImage(sv,(c.width-w)/2,(c.height-h)/2,w,h)}
+ }
+ x.strokeStyle='#F0B55C';x.lineWidth=6;x.lineCap=x.lineJoin='round';
+ lines.forEach(l=>{x.beginPath();x.moveTo(l[0].x,l[0].y);l.forEach(q=>x.lineTo(q.x,q.y));x.stroke()});
+ if(!full&&cv.videoWidth){
+  const side=Math.min(cv.videoWidth,cv.videoHeight);
+  x.save();x.beginPath();x.roundRect(pos.x,pos.y,size,size,size*0.22);x.clip();
+  x.drawImage(cv,(cv.videoWidth-side)/2,(cv.videoHeight-side)/2,side,side,pos.x,pos.y,size,size);x.restore();
+ }
+}
+async function share(){
+ const next=await navigator.mediaDevices.getDisplayMedia({video:true,audio:true});
+ let v;try{v=await asVideo(next)}catch(e){stopTracks(next);throw e}
+ stopTracks(screen);screen=next;sv=v;lines=[];
+ if(audio)listen(screen);
+ screen.getVideoTracks()[0].onended=()=>addLog('sharing ended. Press "Change what\'s shared" or Stop.');
+}
+function cleanup(){ticker&&ticker.terminate();stopTracks(screen);stopTracks(cam);screen=cam=null;audio&&audio.close();audio=null;$('btn').textContent='Start recording'}
 $('btn').onclick=async()=>{
  if(rec&&rec.state!=='inactive'){rec.stop();return}
+ if(busy)return;busy=true;
  try{
-  const screen=await navigator.mediaDevices.getDisplayMedia({video:true,audio:true});streams.push(screen);
-  const cam=await navigator.mediaDevices.getUserMedia({video:true,audio:true});streams.push(cam);
-  const sv=await asVideo(screen),cv=await asVideo(cam);
-  ticker=makeTicker(()=>{
-   x.fillStyle='#000';x.fillRect(0,0,c.width,c.height);
-   const k=Math.min(c.width/sv.videoWidth,c.height/sv.videoHeight),w=sv.videoWidth*k,h=sv.videoHeight*k;
-   x.drawImage(sv,(c.width-w)/2,(c.height-h)/2,w,h);
-   const d=200,px=c.width-d-20,py=c.height-d-20,side=Math.min(cv.videoWidth,cv.videoHeight);
-   x.save();x.beginPath();x.arc(px+d/2,py+d/2,d/2,0,7);x.clip();
-   x.drawImage(cv,(cv.videoWidth-side)/2,(cv.videoHeight-side)/2,side,side,px,py,d,d);x.restore();
-  });
+  await share();
+  cam=await navigator.mediaDevices.getUserMedia({video:true,audio:true});cv=await asVideo(cam);
   // Mix microphone and shared audio into one track; the recorder only keeps one.
-  audio=new AudioContext();const out=audio.createMediaStreamDestination();
-  streams.forEach(s=>{if(s.getAudioTracks().length)audio.createMediaStreamSource(s).connect(out)});
+  audio=new AudioContext();out=audio.createMediaStreamDestination();listen(screen);listen(cam);
+  lines=[];paint();ticker=makeTicker(paint);
   const mixed=c.captureStream(30);out.stream.getAudioTracks().forEach(t=>mixed.addTrack(t));
   const chunks=[];rec=new MediaRecorder(mixed);
   rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
   rec.onstop=()=>{const b=new Blob(chunks,{type:rec.mimeType});addLog('stopped. '+Math.round(b.size/1024)+'KB');$('play').src=URL.createObjectURL(b);$('play').hidden=false;cleanup()};
-  screen.getVideoTracks()[0].onended=()=>{if(rec.state!=='inactive')rec.stop()};
   rec.start(1000);$('btn').textContent='Stop recording';addLog('recording started');
  }catch(e){addLog('ERROR: '+e.name+', '+e.message);cleanup()}
+ finally{busy=false}
 };
+$('swap').onclick=async()=>{if(!rec||rec.state!=='recording')return addLog('start recording first');try{await share();addLog('now sharing something else')}catch(e){addLog('not changed: '+e.name)}};
+document.querySelectorAll('.size').forEach(b=>b.onclick=()=>{document.querySelectorAll('.size').forEach(o=>o.classList.toggle('on',o===b));size=+b.dataset.s;full=false;$('full').classList.remove('on');clamp()});
+$('full').onclick=()=>{full=!full;lines=[];$('full').classList.toggle('on',full)};
+$('draw').onclick=()=>{drawOn=!drawOn;$('draw').textContent='Draw: '+(drawOn?'on':'off');$('draw').classList.toggle('on',drawOn)};
+$('undo').onclick=()=>lines.pop();
+$('clear').onclick=()=>lines=[];
+const at=e=>{const r=c.getBoundingClientRect();return{x:(e.clientX-r.left)*c.width/r.width,y:(e.clientY-r.top)*c.height/r.height}};
+c.onpointerdown=e=>{const q=at(e);c.setPointerCapture(e.pointerId);
+ if(!full&&q.x>=pos.x&&q.x<=pos.x+size&&q.y>=pos.y&&q.y<=pos.y+size)drag={x:q.x-pos.x,y:q.y-pos.y};
+ else if(drawOn){line=[q];lines.push(line)}};
+c.onpointermove=e=>{const q=at(e);if(drag){pos={x:q.x-drag.x,y:q.y-drag.y};clamp()}else if(line)line.push(q)};
+c.onpointerup=c.onpointercancel=()=>{drag=line=null};
 </script></body></html>
